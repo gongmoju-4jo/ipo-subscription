@@ -245,7 +245,7 @@ allocation-service, subscription-service / [이승훈](https://github.com/tcrnel
 - **해결**: 계산은 한 번에, 저장만 1만 건씩 DB에 반영한 후 메모리에서 비움
   - 커밋은 1번 유지, 조회는 키셋 방식으로 변경
 - **결과**: **212만 건 5분 24초**, 중간 실패 시 전체 롤백, 추첨 재현 결과 동일
-- **저장 개선**: JDBC batch INSERT ([PR #112](https://github.com/gongmoju-4jo/ipo-subscription/pull/112))
+- **저장 개선**: JDBC batch INSERT ([PR #119](https://github.com/gongmoju-4jo/ipo-subscription/pull/119))
   - 3만 건 배정 결과 커밋 11.3초 → 3.0초
 
 </details>

@@ -79,6 +79,8 @@ export interface IpoSummaryResponse {
   subscriptionStartAt: string;
   subscriptionEndAt: string;
   status: IpoStatus;
+  // 실시간 경쟁률 (F-15). 확정된 청약의 신청 수량 합 / 일반청약 물량, 소수 둘째 자리 반올림. 15.27이면 15.27:1
+  competitionRate: number;
 }
 export interface IpoResponse extends IpoSummaryResponse {
   equalQuantity: number;
@@ -101,7 +103,8 @@ export interface IpoCreateRequest {
   subscriptionEndAt: string;
   refundDate: string;
 }
-export interface IpoCreateResponse extends IpoResponse {
+// 등록 응답에는 경쟁률이 없어서 제외한다 (subscription-service IpoCreateResponse)
+export interface IpoCreateResponse extends Omit<IpoResponse, 'competitionRate'> {
   createdAt: string;
 }
 

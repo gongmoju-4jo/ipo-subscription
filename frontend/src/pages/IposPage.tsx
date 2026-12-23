@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useIpos } from '../api/queries';
 import { Badge, Card, Empty, ErrorBox, Loading } from '../components/ui';
-import { formatDateTime, formatWon } from '../lib/format';
+import { formatDateTime, formatNumber, formatWon } from '../lib/format';
 import { ipoStatusLabel } from '../lib/status';
 import { useIsAdmin } from '../admin/flag';
 
@@ -45,6 +45,9 @@ export function IposPage() {
                     <div className="row" style={{ gap: 8 }}>
                       <span className="item-title">{i.name}</span>
                       <Badge tone={st.tone}>{st.label}</Badge>
+                      {i.competitionRate != null && (
+                        <Badge tone="neutral">경쟁률 {formatNumber(i.competitionRate, 2)}:1</Badge>
+                      )}
                     </div>
                     <div className="item-meta">
                       {formatDateTime(i.subscriptionStartAt)} ~ {formatDateTime(i.subscriptionEndAt)}, 일반청약 {i.retailQuantity.toLocaleString()}주

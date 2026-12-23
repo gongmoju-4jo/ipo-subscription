@@ -2,7 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useAccounts, useIpo } from '../api/queries';
 import { Badge, Card, ErrorBox, Loading } from '../components/ui';
 import { IpoInfoCard } from '../components/IpoInfoCard';
-import { formatDateTime, formatWon } from '../lib/format';
+import { formatDateTime, formatNumber, formatWon } from '../lib/format';
 import { ipoStatusLabel } from '../lib/status';
 import { AllocationReplayCard } from '../admin/AllocationReplayCard';
 
@@ -27,6 +27,9 @@ export function IpoDetailPage() {
           <div className="row" style={{ gap: 10 }}>
             <div className="page-title" style={{ margin: 0 }}>{d.name}</div>
             <Badge tone={st.tone}>{st.label}</Badge>
+            {d.competitionRate != null && (
+              <Badge tone="neutral">경쟁률 {formatNumber(d.competitionRate, 2)}:1</Badge>
+            )}
           </div>
           <p className="page-sub" style={{ marginTop: 6 }}>공모가 {formatWon(d.offerPrice)}</p>
         </div>

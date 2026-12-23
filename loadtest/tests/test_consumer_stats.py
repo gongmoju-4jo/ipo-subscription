@@ -88,12 +88,27 @@ class Stage(unittest.TestCase):
         self.assertTrue(s[1]["plateau"])
         self.assertFalse(s[1]["suspect"])
 
-    def test_first_stage_is_not_judged(self):
-        # 비교할 이전 단계가 없으면 랙이 늘어도 병목 의심으로 표시하지 않음
+    def test_first_stage_judged_by_target_only(self):
+        # 첫 단계는 비교할 이전 단계가 없어 정체는 판정하지 않고, 목표 미달만 판정함
         s = cs.stage_rows(res(100, (50, 50, 50), self.ALL))
         self.assertIsNone(s[0]["prev_max"])
         self.assertFalse(s[0]["plateau"])
-        self.assertFalse(s[0]["suspect"])
+        self.assertTrue(s[0]["below_target"])
+        self.assertTrue(s[0]["suspect"])
+        # 목표의 95% 이상이면 랙이 증가해도 의심 없음
+        self.assertFalse(cs.stage_rows(res(100, (96, 96, 96), self.ALL))[0]["suspect"])
+
+    def test_below_target_while_rising_is_suspect(self):
+        # #152 실측: 433 → 419.0, 600 → 501.4. 처리량은 증가했지만 600의 95%(570) 미달 + 랙 증가 추세 3/3
+        s = cs.stage_rows(res(433, (419.0, 419.0, 419.0), self.NONE) + res(600, (501.4, 501.4, 501.4), self.ALL))
+        self.assertFalse(s[1]["plateau"])
+        self.assertTrue(s[1]["below_target"])
+        self.assertTrue(s[1]["suspect"])
+
+    def test_below_target_boundary(self):
+        # 목표 x 0.95와 같으면 미달 아님, 조금이라도 적으면 미달
+        self.assertFalse(cs.stage_rows(res(100, (95, 95, 95), self.ALL))[0]["below_target"])
+        self.assertTrue(cs.stage_rows(res(100, (94.9, 94.9, 94.9), self.ALL))[0]["below_target"])
 
     def test_plateau_boundary(self):
         # 중앙값 = 이전 단계 최대 → 정체, 조금이라도 넘으면 정체 아님
@@ -180,14 +195,15 @@ class Main(unittest.TestCase):
         self.assertIn("drain", csv_text)
 
     def test_suspect_from_second_stage(self):
-        # 100, 200 단계 모두 고유 처리 90건/초 + 랙 증가 추세 → 200부터 병목 의심 (100은 첫 단계라 판정 안 함)
+        # 90, 180 단계 모두 고유 처리 90건/초 + 랙 증가 추세 → 180부터 병목 의심
+        # 90은 첫 단계라 정체 판정 없고, 목표 95%(85.5) 이상이라 목표 미달도 아님
         rows = [f"b1-S1-{rate}-r{k},S1,measure,{k},{rate},10,1000,{IPO},{T0 + i * 100},{T0 + i * 100 + 10},5\n"
-                for i, (rate, k) in enumerate((r, k) for r in (100, 200) for k in (1, 2, 3))]
+                for i, (rate, k) in enumerate((r, k) for r in (90, 180) for k in (1, 2, 3))]
         write(os.path.join(self.out, "manifest.csv"), HEADER + "".join(rows))
         self.assertEqual(self.run_main(prom=self.fake_prom(lag=(0, 200, 400, 600))), 0)
         md = read(os.path.join(self.out, "인출.md"))
-        self.assertIn("목표 200건/초부터 Consumer 병목 의심", md)
-        self.assertIn("| 100 | 3 |", md)
+        self.assertIn("목표 180건/초부터 Consumer 병목 의심", md)
+        self.assertIn("| 90 | 3 | 100.0 | 90.0 | - | - | 아니오 |", md)
 
     def test_db_failure_is_failure_not_zero(self):
         def bad(run, container):

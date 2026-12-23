@@ -103,7 +103,8 @@ export interface IpoCreateRequest {
   subscriptionEndAt: string;
   refundDate: string;
 }
-export interface IpoCreateResponse extends IpoResponse {
+// 등록 응답에는 경쟁률이 없어서 제외한다 (subscription-service IpoCreateResponse)
+export interface IpoCreateResponse extends Omit<IpoResponse, 'competitionRate'> {
   createdAt: string;
 }
 

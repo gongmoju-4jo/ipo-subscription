@@ -20,9 +20,10 @@
   오류           위 리스너 지표의 result=failure 증가분 (지금 형식은 error가 none이 아닌 것. 아래 LISTENER_Q)
                  인출 Consumer가 공용 배치 리스너 팩토리를 쓰면(#162) 리스너 지표가 없다. 이때 전체 수신, 오류는 '-'로 두고 나머지는 그대로 구한다 (아래 BATCH_Q)
   랙             sum(kafka_consumer_fetch_manager_records_lag{topic="margin_reserve-requested"}) (Consumer가 계산한 값. 처리 중 멈추면 갱신이 늦다)
-병목 의심 (단계마다): 랙 증가 추세 AND 처리량 정체. 자동 분석은 후보만 찾는다
+병목 의심 (단계마다): 랙 증가 추세 AND (처리량 정체 OR 목표 미달). 자동 분석은 후보만 찾는다
   랙 증가 추세  실행마다 부하 중 랙의 기울기(최소제곱) > 0. 반복 중 과반이면 그 단계는 증가 추세
-  처리량 정체  목표 속도를 올렸는데 고유 처리 건/초(부하 중, 반복 중앙값)가 이전 단계 반복 중 최댓값을 넘지 못함. 첫 단계는 비교할 단계가 없어 판정하지 않음
+  처리량 정체  목표 속도를 올렸는데 고유 처리 건/초(부하 중, 반복 중앙값)가 이전 단계 반복 중 최댓값을 넘지 못함. 첫 단계는 비교할 단계가 없어 정체로 판정하지 않음
+  목표 미달    고유 처리 건/초(부하 중, 반복 중앙값) < 목표 건/초 x 0.95. 이전 단계보다 증가했어도 목표에 못 미치면 해당. 첫 단계도 판정한다
   둘 다 짧은 구간과 반복 변동에 흔들리므로 확정 판정이 아니다. 최종 판단은 인출.csv의 랙, 처리량 시계열과 자원.md(CPU), slow-queries.txt(DB)를 함께 보고 내린다
 실패로 끝나는 경우(종료 코드 1): S1 실행이 없음, DB 또는 Prometheus 조회 실패, 랙 시계열이 없음, 랙 저장 샘플이 기대의 90% 미만,
   측정 구간 중 랙을 보고한 파티션 수가 기대(--partitions, 기본 KAFKA_TOPIC_PARTITIONS 또는 6)보다 적음, 리스너 누적값이 줄어듦(재시작으로 리셋)
@@ -282,8 +283,11 @@ def check_samples(r):
     return None
 
 
+TARGET_RATIO = 0.95  # 목표 미달 기준: 고유 처리 건/초 < 목표 건/초 x 0.95
+
+
 def stage_rows(results):
-    """단계(목표 속도)별 반복 중앙값, 랙 증가 추세(반복 과반), 처리량 정체(이전 단계 최댓값과 비교), 병목 의심"""
+    """단계(목표 속도)별 반복 중앙값, 랙 증가 추세(반복 과반), 처리량 정체(이전 단계 최댓값과 비교), 목표 미달(목표 x 0.95), 병목 의심"""
     out, prev_max = [], None
     for rate in sorted({r["rate"] for r in results}):
         rs = [r for r in results if r["rate"] == rate]
@@ -292,10 +296,13 @@ def stage_rows(results):
         rising = n_rise * 2 > len(rs)
         processed = med("processed_load_rate")
         plateau = prev_max is not None and processed <= prev_max
+        # 이전 단계보다 증가했어도 목표의 95%에 못 미치고 랙이 증가하면 병목 후보로 본다 (#152)
+        below_target = processed < rate * TARGET_RATIO
         out.append(dict(rate=rate, n=len(rs), success_rate=med("success_rate"), processed_load_rate=processed,
                         lag_max=med("lag_max"), lag_end=med("lag_end"), lag_slope=med("lag_slope"),
                         error_pct=None if any(r["error_pct"] is None for r in rs) else med("error_pct"),
-                        rises=n_rise, rising=rising, prev_max=prev_max, plateau=plateau, suspect=rising and plateau))
+                        rises=n_rise, rising=rising, prev_max=prev_max, plateau=plateau, below_target=below_target,
+                        suspect=rising and (plateau or below_target)))
         prev_max = max(r["processed_load_rate"] for r in rs)
     return out
 
@@ -322,19 +329,21 @@ def render(batch, env, runs, results, stages, problems, clock=None):
           *na_note,
           "- 랙 증가 추세(실행): 부하 중 랙 기울기(최소제곱) > 0",
           "- 랙 증가 추세(단계): 반복 중 과반이 위 조건",
-          "- 처리량 정체(단계): 목표를 올렸는데 고유 처리 건/초 중앙값이 이전 단계 반복 중 최댓값 이하. 첫 단계는 판정하지 않음. 병목 의심 = 둘 다",
+          "- 처리량 정체(단계): 목표를 올렸는데 고유 처리 건/초 중앙값이 이전 단계 반복 중 최댓값 이하. 첫 단계는 판정하지 않음",
+          "- 목표 미달(단계): 고유 처리 건/초 중앙값 < 목표 건/초 x 0.95. 첫 단계도 판정",
+          "- 병목 의심 = 랙 증가 추세 AND (처리량 정체 OR 목표 미달)",
           "- 자동 분석은 병목 후보만 찾는다. 기울기와 반복 변동에 흔들리므로 최종 판단은 시계열(인출.csv), CPU(자원.md), DB(slow-queries.txt)를 함께 보고 내린다", ""]
     L += ["## 단계별 (반복 중앙값)", "",
-          "| 목표 건/초 | 반복 | 인출 성공 건/초 | 고유 처리 건/초(부하 중) | 이전 단계 최대 | 처리량 정체 | 랙 최대 | 부하 끝 랙 | 랙 기울기(건/초) | 랙 증가 추세 반복 | 오류율 | 판정 |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+          "| 목표 건/초 | 반복 | 인출 성공 건/초 | 고유 처리 건/초(부하 중) | 이전 단계 최대 | 처리량 정체 | 목표 미달 | 랙 최대 | 부하 끝 랙 | 랙 기울기(건/초) | 랙 증가 추세 반복 | 오류율 | 판정 |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for s in stages:
         prev = "-" if s["prev_max"] is None else f"{s['prev_max']:.1f}"
-        L.append(f"| {s['rate']} | {s['n']} | {s['success_rate']:.1f} | {s['processed_load_rate']:.1f} | {prev} | {'-' if s['prev_max'] is None else yn(s['plateau'])} | "
+        L.append(f"| {s['rate']} | {s['n']} | {s['success_rate']:.1f} | {s['processed_load_rate']:.1f} | {prev} | {'-' if s['prev_max'] is None else yn(s['plateau'])} | {yn(s['below_target'])} | "
                  f"{s['lag_max']:.0f} | {s['lag_end']:.0f} | {s['lag_slope']:.2f} | {s['rises']}/{s['n']} | "
                  f"{'-' if s['error_pct'] is None else format(s['error_pct'], '.2f') + '%'} | "
                  f"{'병목 의심' if s['suspect'] else '의심 없음'} |")
     first = next((s for s in stages if s["suspect"]), None)
-    L += ["", "**자동 분석:** " + (f"목표 {first['rate']}건/초부터 Consumer 병목 의심 (랙 증가 추세 + 처리량 정체). "
+    L += ["", "**자동 분석:** " + (f"목표 {first['rate']}건/초부터 Consumer 병목 의심 (랙 증가 추세 + 처리량 정체 또는 목표 미달). "
                                   "확정 전에 인출.csv 랙, 처리량 그래프와 자원.md CPU, slow-queries.txt를 확인한다." if first else
                                   "S1 모든 단계에서 Consumer 병목 의심 없음. 한계값을 만들지 않고 다른 병목(판정.md, 자원.md, slow-queries.txt)을 본다."), ""]
     L += ["## 실행별", "",

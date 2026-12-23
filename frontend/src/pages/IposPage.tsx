@@ -45,6 +45,9 @@ export function IposPage() {
                     <div className="row" style={{ gap: 8 }}>
                       <span className="item-title">{i.name}</span>
                       <Badge tone={st.tone}>{st.label}</Badge>
+                      {i.competitionRate != null && (
+                        <Badge tone="neutral">경쟁률 {Number(i.competitionRate).toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}:1</Badge>
+                      )}
                     </div>
                     <div className="item-meta">
                       {formatDateTime(i.subscriptionStartAt)} ~ {formatDateTime(i.subscriptionEndAt)}, 일반청약 {i.retailQuantity.toLocaleString()}주
